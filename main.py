@@ -1,10 +1,12 @@
-import time
+import argparse
 import threading
+import time
 
+from database import Database
+from retry_scheduler import RetryScheduler
 from task import Task
 from task_queue import TaskQueue
 from worker import Worker
-from database import Database
 
 
 def buy_groceries():
@@ -14,12 +16,13 @@ def buy_groceries():
 
 def send_email():
     time.sleep(3)
-    raise Exception("Email server is down")
+    raise RuntimeError("Email server is down")
 
 
 def generate_pdf():
     time.sleep(3)
     print("PDF generated")
+
 
 FUNCTION_REGISTRY = {
     "Buy groceries": buy_groceries,
@@ -27,107 +30,105 @@ FUNCTION_REGISTRY = {
     "Generate PDF": generate_pdf,
 }
 
-database = Database()
-queue = TaskQueue()
-SHUTDOWN = object()
-workers = [
-    Worker("Worker-1"),
-    Worker("Worker-2"),
-    Worker("Worker-3"),
-]
 
-task1 = Task(13, "Buy groceries", buy_groceries)
-task2 = Task(14, "Send email", send_email)
-task3 = Task(15, "Generate PDF", generate_pdf)
+def run_prototype(database, registry, seed_tasks=(), worker_count=3, retry_base=1):
+    """Run the single-process demo. Only one instance may own this SQLite DB."""
+    if worker_count < 1 or retry_base < 0:
+        raise ValueError("Invalid worker count or retry delay")
+    database.recover_running_tasks()
+    existing_ids = database.load_all_task_ids()
+    for task in seed_tasks:
+        if task.task_id not in existing_ids:
+            database.save_task(task)
+            existing_ids.add(task.task_id)
 
+    recovered = []
+    for task_id, name, status, retries, maximum, retry_at in database.load_pending_tasks():
+        if name not in registry:
+            raise ValueError(f"No registered handler for task {task_id}: {name}")
+        task = Task(task_id, name, registry[name], maximum)
+        task.status, task.retry_count, task.retry_at = status, retries, retry_at
+        recovered.append(task)
 
-existing_task_ids = database.load_all_task_ids()
-pending_tasks = database.load_pending_tasks()
+    if not recovered:
+        return
 
+    queue = TaskQueue()
+    scheduler = RetryScheduler(queue)
+    shutdown = object()
+    finished = threading.Event()
+    lock = threading.Lock()
+    remaining = len(recovered)
+    errors = []
 
-for saved_task in pending_tasks:
-    task_id = saved_task[0]
-    name = saved_task[1]
-    status = saved_task[2]
-    retry_count = saved_task[3]
-    max_retries = saved_task[4]
-
-    function = FUNCTION_REGISTRY[name]
-
-    recovered_task = Task(
-        task_id,
-        name,
-        function,
-        max_retries,
-    )
-
-    recovered_task.status = status
-    recovered_task.retry_count = retry_count
-    queue.add_task(recovered_task)
-
-fresh_tasks = [task1, task2, task3]
-
-for task in fresh_tasks:
-    if task.task_id not in existing_task_ids:
-        database.save_task(task)
-        queue.add_task(task)
-
-def worker_loop(worker):
-    while True:
-        task = queue.get_task()
-
-        if task is None:
-            continue
-
-        if task is SHUTDOWN:
-            queue.task_done()
-            break
-
-        success = worker.execute(task)
-        database.update_task(task)
-
-        if not success:
-            if task.retry_count < task.max_retries:
-                task.retry_count += 1
-                delay = 2 ** (task.retry_count - 1)
-                task.status = "PENDING"
+    def worker_loop(worker):
+        nonlocal remaining
+        while True:
+            task = queue.get_task()
+            if task is None:
+                continue
+            try:
+                if task is shutdown:
+                    return
+                with lock:
+                    if errors:
+                        continue
+                task.status = "RUNNING"
+                task.retry_at = None
                 database.update_task(task)
+                success = worker.execute(task)
+                if not success and task.retry_count < task.max_retries:
+                    task.retry_count += 1
+                    delay = retry_base * 2 ** (task.retry_count - 1)
+                    task.status = "PENDING"
+                    task.retry_at = time.time() + delay
+                    database.update_task(task)
+                    scheduler.schedule(task, delay)
+                else:
+                    database.update_task(task)
+                    with lock:
+                        remaining -= 1
+                        if remaining == 0:
+                            finished.set()
+            except Exception as error:
+                with lock:
+                    errors.append(error)
+                    finished.set()
+            finally:
+                queue.task_done()
 
-                print(
-                    f"Retrying Task {task.task_id}. "
-                    f"Retry count: {task.retry_count}"
-                )
+    for task in recovered:
+        if task.retry_at is not None and task.retry_at > time.time():
+            scheduler.schedule(task, task.retry_at - time.time())
+        else:
+            queue.add_task(task)
 
-                print(f"Waiting {delay} seconds before retry")
+    threads = [threading.Thread(target=worker_loop, args=(Worker(f"Worker-{i + 1}"),))
+               for i in range(worker_count)]
+    scheduler.start()
+    try:
+        for thread in threads:
+            thread.start()
+        finished.wait()
+    finally:
+        scheduler.stop()
+        for _ in threads:
+            queue.add_task(shutdown)
+        for thread in threads:
+            if thread.ident is not None:
+                thread.join()
+    if errors:
+        raise RuntimeError("Prototype worker failed") from errors[0]
 
-                time.sleep(delay)
 
-                queue.add_task(task)
+def main():
+    parser = argparse.ArgumentParser(description="Single-process queue demo")
+    parser.add_argument("--db", default="task_queue.db")
+    args = parser.parse_args()
+    tasks = [Task(16 + i, name, function)
+             for i, (name, function) in enumerate(FUNCTION_REGISTRY.items())]
+    run_prototype(Database(args.db), FUNCTION_REGISTRY, tasks)
 
-            else:
-                print(
-                    f"Task {task.task_id} reached maximum retries "
-                    f"and permanently failed"
-                )
-        queue.task_done()
 
-threads = []
-
-for worker in workers:
-    thread = threading.Thread(
-        target=worker_loop,
-        args=(worker,),
-    )
-
-    threads.append(thread)
-    thread.start()
-
-queue.wait_until_complete()
-
-for worker in workers:
-    queue.add_task(SHUTDOWN)
-
-queue.wait_until_complete()
-
-for thread in threads:
-    thread.join()
+if __name__ == "__main__":
+    main()

@@ -6,3 +6,4 @@ class Task:
         self.status = "PENDING"
         self.retry_count = 0
         self.max_retries = max_retries
+        self.retry_at = None
