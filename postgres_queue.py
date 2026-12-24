@@ -45,6 +45,11 @@ class PostgresQueue:
                 ON queue_jobs (lease_until, id) WHERE status = 'RUNNING'
             """)
 
+    def ping(self):
+        with self.connect() as connection:
+            connection.execute("SELECT 1")
+        return True
+
     def submit(self, kind, payload, max_retries=3):
         if not kind or not isinstance(max_retries, int) or max_retries < 0:
             raise ValueError("A task kind and nonnegative max_retries are required")

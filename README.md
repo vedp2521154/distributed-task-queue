@@ -1,8 +1,7 @@
 # Distributed Task Queue
 
 Python background job processing project with a PostgreSQL queue and independent
-worker processes. The original SQLite prototype remains available. The REST API
-is planned for a later milestone.
+worker processes and an HTTP API. The original SQLite prototype remains available.
 
 ## Setup
 
@@ -81,6 +80,23 @@ Lease loss prevents the worker from saving its outcome. A running handler can
 still have external side effects, so handlers must be idempotent. Each process
 executes one job at a time. Use `--help` to see lease and polling options.
 
+## HTTP API
+
+Set the same `DATABASE_URL` in the API terminal. Initialize the queue once, then
+start the API and one or more workers in separate terminals.
+
+~~~powershell
+$env:DATABASE_URL = "postgresql://user:password@localhost:5432/task_queue"
+.\.venv\Scripts\python.exe queue_cli.py init
+.\.venv\Scripts\python.exe -m uvicorn api:app --reload --host 127.0.0.1 --port 8000
+~~~
+
+Open [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs) for interactive
+Swagger documentation. Use `POST /tasks` to submit a task and
+`GET /tasks/{task_id}` to check its status and result. `GET /health` reports
+whether the API can reach PostgreSQL. The API accepts `echo`, `sleep` and
+`fail` task kinds.
+
 ## Tests
 
 ~~~powershell
@@ -98,6 +114,6 @@ isolated schemas in the test database, so the test user needs schema privileges.
 2. SQLite persistence and retry prototype — fixes and tests added.
 3. PostgreSQL queue core — atomic claims, leases and retry primitives implemented.
 4. Independent worker processes, heartbeats and crash recovery — implemented and tested.
-5. FastAPI submission and status endpoints — next.
+5. FastAPI submission and status endpoints — implemented.
 6. Docker Compose and end-to-end failure tests.
 7. Architecture notes, demo and placement preparation.
