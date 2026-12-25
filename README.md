@@ -3,6 +3,95 @@
 Python background job processing project with a PostgreSQL queue and independent
 worker processes and an HTTP API. The original SQLite prototype remains available.
 
+## Architecture
+
+~~~mermaid
+flowchart LR
+    Client["User or Client Application"]
+    Swagger["Swagger UI"]
+    CLI["Command Line Interface"]
+
+    subgraph Stack["Docker Compose Environment"]
+        Init["Database Initializer"]
+        API["FastAPI Server"]
+        DB[("PostgreSQL<br/>Task Queue, Status, Results")]
+
+        subgraph Workers["Independent Worker Processes"]
+            W1["Worker 1<br/>Handler + Heartbeat"]
+            W2["Worker 2<br/>Handler + Heartbeat"]
+            WN["Additional Workers<br/>Handler + Heartbeat"]
+        end
+    end
+
+    Client -->|Browser| Swagger
+    Client -->|HTTP requests| API
+    Client -->|Terminal commands| CLI
+    Swagger -->|POST /tasks, GET /tasks/id| API
+    API <-->|Save tasks, read status| DB
+    CLI <-->|Submit tasks, read status| DB
+    Init -.->|Create queue tables| DB
+    W1 <-->|Claim, renew lease, save result| DB
+    W2 <-->|Claim, renew lease, save result| DB
+    WN <-->|Claim, renew lease, save result| DB
+
+    classDef client fill:#DBEAFE,stroke:#60A5FA,color:#1E3A8A
+    classDef swagger fill:#EDE9FE,stroke:#A78BFA,color:#4C1D95
+    classDef cli fill:#FCE7F3,stroke:#F472B6,color:#831843
+    classDef api fill:#CCFBF1,stroke:#2DD4BF,color:#134E4A
+    classDef database fill:#FEF3C7,stroke:#FBBF24,color:#78350F
+    classDef initializer fill:#E2E8F0,stroke:#94A3B8,color:#334155
+    classDef worker fill:#DCFCE7,stroke:#4ADE80,color:#14532D
+
+    class Client client
+    class Swagger swagger
+    class CLI cli
+    class API api
+    class DB database
+    class Init initializer
+    class W1,W2,WN worker
+    style Stack fill:#F8FAFC,stroke:#94A3B8,color:#334155
+    style Workers fill:#F0FDF4,stroke:#86EFAC,color:#14532D
+~~~
+
+FastAPI accepts a task through `POST /tasks` and saves it in PostgreSQL. Workers
+poll the database and claim available tasks with `FOR UPDATE SKIP LOCKED`, so
+one claim goes to one worker. Each worker runs its own registered handler and
+renews the task lease while it works. The API returns task status and result
+through `GET /tasks/{task_id}`. The command line tool talks directly to
+PostgreSQL.
+
+~~~mermaid
+flowchart LR
+    Pending["PENDING"] -->|Worker claims task| Running["RUNNING"]
+    Running -->|Handler succeeds| Success["SUCCESS"]
+    Running -->|Handler fails, retries remain| Delay["Wait until available_at"]
+    Delay --> Pending
+    Running -->|Handler fails, retries exhausted| Failed["FAILED"]
+    Running -->|Worker crashes, lease expires| Reclaim["Another worker may reclaim"]
+    Reclaim -->|Retries remain| Running
+    Reclaim -->|Retries exhausted| Failed
+
+    classDef pending fill:#DBEAFE,stroke:#60A5FA,color:#1E3A8A
+    classDef running fill:#CFFAFE,stroke:#22D3EE,color:#155E75
+    classDef success fill:#DCFCE7,stroke:#4ADE80,color:#14532D
+    classDef failed fill:#FEE2E2,stroke:#F87171,color:#7F1D1D
+    classDef waiting fill:#FEF3C7,stroke:#FBBF24,color:#78350F
+    classDef recovery fill:#EDE9FE,stroke:#A78BFA,color:#4C1D95
+
+    class Pending pending
+    class Running running
+    class Success success
+    class Failed failed
+    class Delay waiting
+    class Reclaim recovery
+~~~
+
+A failed task is saved as `PENDING` with a future `available_at` time. Workers
+retry it after that time using exponential backoff. If a worker crashes, its
+lease expires and another worker can claim the task. This provides at least once
+execution, so handlers that change external systems must handle repeated calls
+safely. There is no separate retry scheduler in the PostgreSQL architecture.
+
 ## Setup
 
 Use Python 3.11 or newer.
@@ -37,10 +126,10 @@ import os
 from postgres_queue import PostgresQueue
 queue = PostgresQueue(os.environ["DATABASE_URL"])
 queue.initialize()
-job = queue.submit("generate_pdf", {"document_id": 42}, max_retries=3)
+job = queue.submit("echo", {"message": "hello"}, max_retries=3)
 claimed = queue.claim("demo-worker")
 if claimed:
-    queue.complete(claimed["id"], claimed["lease_token"], {"ok": True})
+    queue.complete(claimed["id"], claimed["lease_token"], claimed["payload"])
 print(queue.get(job["id"]))
 '@ | .\.venv\Scripts\python.exe -
 ~~~
