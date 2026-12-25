@@ -6,6 +6,7 @@ worker processes and an HTTP API. The original SQLite prototype remains availabl
 ## Architecture
 
 ~~~mermaid
+%%{init: {"theme": "base", "themeVariables": {"darkMode": false, "lineColor": "#2563EB", "primaryColor": "#DBEAFE", "primaryTextColor": "#0F172A", "primaryBorderColor": "#3B82F6", "edgeLabelBackground": "#DBEAFE"}}}%%
 flowchart LR
     Client["User or Client Application"]
     Swagger["Swagger UI"]
@@ -49,8 +50,9 @@ flowchart LR
     class DB database
     class Init initializer
     class W1,W2,WN worker
-    style Stack fill:#F8FAFC,stroke:#94A3B8,color:#334155
-    style Workers fill:#F0FDF4,stroke:#86EFAC,color:#14532D
+    style Stack fill:#EFF6FF,stroke:#2563EB,color:#0F172A,stroke-width:2px
+    style Workers fill:#ECFDF5,stroke:#16A34A,color:#14532D,stroke-width:2px
+    linkStyle default stroke:#2563EB,stroke-width:4px
 ~~~
 
 FastAPI accepts a task through `POST /tasks` and saves it in PostgreSQL. Workers
@@ -61,6 +63,7 @@ through `GET /tasks/{task_id}`. The command line tool talks directly to
 PostgreSQL.
 
 ~~~mermaid
+%%{init: {"theme": "base", "themeVariables": {"darkMode": false, "lineColor": "#2563EB", "primaryColor": "#DBEAFE", "primaryTextColor": "#0F172A", "primaryBorderColor": "#3B82F6", "edgeLabelBackground": "#DBEAFE"}}}%%
 flowchart LR
     Pending["PENDING"] -->|Worker claims task| Running["RUNNING"]
     Running -->|Handler succeeds| Success["SUCCESS"]
@@ -84,6 +87,7 @@ flowchart LR
     class Failed failed
     class Delay waiting
     class Reclaim recovery
+    linkStyle default stroke:#2563EB,stroke-width:4px
 ~~~
 
 A failed task is saved as `PENDING` with a future `available_at` time. Workers
