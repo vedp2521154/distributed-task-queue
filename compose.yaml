@@ -1,0 +1,75 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: queue_user
+      POSTGRES_PASSWORD: queue_dev_password
+      POSTGRES_DB: task_queue
+    ports:
+      - "127.0.0.1:${POSTGRES_HOST_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U queue_user -d task_queue"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+      start_period: 5s
+
+  init:
+    build: .
+    environment:
+      DATABASE_URL: postgresql://queue_user:queue_dev_password@db:5432/task_queue
+    command:
+      - python
+      - -c
+      - 'import os; from postgres_queue import PostgresQueue; PostgresQueue(os.environ["DATABASE_URL"]).initialize()'
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+
+  api:
+    build: .
+    environment:
+      DATABASE_URL: postgresql://queue_user:queue_dev_password@db:5432/task_queue
+    command: ["python", "-m", "uvicorn", "api:app", "--host", "0.0.0.0", "--port", "8000"]
+    ports:
+      - "127.0.0.1:${API_HOST_PORT:-8000}:8000"
+    depends_on:
+      init:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)"
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+    restart: unless-stopped
+
+  worker:
+    build: .
+    environment:
+      DATABASE_URL: postgresql://queue_user:queue_dev_password@db:5432/task_queue
+    command:
+      - python
+      - distributed_worker.py
+      - --lease-seconds
+      - "6"
+      - --heartbeat-interval
+      - "1"
+      - --poll-interval
+      - "0.2"
+      - --retry-base
+      - "0.1"
+    depends_on:
+      init:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+volumes:
+  postgres_data:

@@ -97,6 +97,32 @@ Swagger documentation. Use `POST /tasks` to submit a task and
 whether the API can reach PostgreSQL. The API accepts `echo`, `sleep` and
 `fail` task kinds.
 
+## Docker Compose
+
+Install and start Docker Desktop, then run the complete stack from the project
+folder.
+
+~~~powershell
+docker compose up --build --scale worker=2
+~~~
+
+Compose starts PostgreSQL, waits until it is ready, initializes the queue,
+then starts the API and two workers. Open
+[http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs). The default database
+password is for local development only. Stop the stack with `Ctrl+C` or
+`docker compose down`. The PostgreSQL volume is kept when the stack stops.
+
+Run the opt-in end-to-end test when Docker Desktop is running.
+
+~~~powershell
+$env:RUN_COMPOSE_E2E = "1"
+.\.venv\Scripts\python.exe -m unittest tests.test_compose_e2e -v
+~~~
+
+This test starts its own Compose project and database volume, checks that a
+failing task retries, kills the worker running a long task, and confirms a
+replacement worker recovers it. It removes only its own test project and volume.
+
 ## Tests
 
 ~~~powershell
@@ -115,5 +141,5 @@ isolated schemas in the test database, so the test user needs schema privileges.
 3. PostgreSQL queue core — atomic claims, leases and retry primitives implemented.
 4. Independent worker processes, heartbeats and crash recovery — implemented and tested.
 5. FastAPI submission and status endpoints — implemented.
-6. Docker Compose and end-to-end failure tests.
+6. Docker Compose and end-to-end failure tests — implemented; run the opt-in test with Docker Desktop.
 7. Architecture notes, demo and placement preparation.
