@@ -3,13 +3,17 @@
 Python background job processing project with a PostgreSQL queue and independent
 worker processes and an HTTP API. The original SQLite prototype remains available.
 
+For a short walkthrough, see the [demo guide](docs/DEMO.md). For design
+decisions and placement preparation, see the [architecture and interview
+notes](docs/INTERVIEW.md).
+
 ## Architecture
 
 ~~~mermaid
 %%{init: {"theme": "base", "themeVariables": {"darkMode": false, "lineColor": "#2563EB", "primaryColor": "#DBEAFE", "primaryTextColor": "#0F172A", "primaryBorderColor": "#3B82F6", "edgeLabelBackground": "#DBEAFE"}}}%%
 flowchart LR
     Client["User or Client Application"]
-    Swagger["Swagger UI"]
+    Swagger["Swagger UI in Browser"]
     CLI["Command Line Interface"]
 
     subgraph Stack["Docker Compose Environment"]
@@ -18,9 +22,9 @@ flowchart LR
         DB[("PostgreSQL<br/>Task Queue, Status, Results")]
 
         subgraph Workers["Independent Worker Processes"]
-            W1["Worker 1<br/>Handler + Heartbeat"]
-            W2["Worker 2<br/>Handler + Heartbeat"]
-            WN["Additional Workers<br/>Handler + Heartbeat"]
+            W1["Worker 1<br/>Handler + Lease Renewal"]
+            W2["Worker 2<br/>Handler + Lease Renewal"]
+            WN["Additional Workers<br/>Handler + Lease Renewal"]
         end
     end
 
@@ -234,5 +238,5 @@ isolated schemas in the test database, so the test user needs schema privileges.
 3. PostgreSQL queue core — atomic claims, leases and retry primitives implemented.
 4. Independent worker processes, heartbeats and crash recovery — implemented and tested.
 5. FastAPI submission and status endpoints — implemented.
-6. Docker Compose and end-to-end failure tests — implemented; run the opt-in test with Docker Desktop.
-7. Architecture notes, demo and placement preparation.
+6. Docker Compose and end-to-end failure tests — implemented and verified.
+7. Architecture notes, demo and placement preparation — complete.
